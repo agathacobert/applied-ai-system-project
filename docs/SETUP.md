@@ -4,7 +4,7 @@ This document explains how to install, configure, and run the sample application
 
 ## Requirements
 
-- Python 3.9 or later  
+- Version required: Python 3.9 or later  
 - pip installed  
 - A terminal or command prompt  
 - Optional: a valid Gemini API key for LLM based features

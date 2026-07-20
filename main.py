@@ -107,7 +107,6 @@ def run_retrieval_only_mode(bot):
         print(answer)
         print()
 
-
 def run_rag_mode(bot, has_llm):
     """
     Mode 3:

@@ -7,93 +7,111 @@ Core DocuBot class responsible for:
 - Supporting RAG answers when paired with Gemini (Phase 2)
 """
 
+from fileinput import filename
 import os
 import glob
+from pydoc import text
+import re
+
+STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "to", "of", "in", "on",
+    "for", "and", "or", "do", "does", "did", "how", "what", "which", "where",
+    "when", "who", "why", "i", "you", "it", "this", "that", "these", "those",
+    "there", "any", "mention", "me", "my", "can", "with", "from", "into", "as",
+    "docs", "doc", "documentation",
+}
+
+def _tokenize(text):
+        return re.findall(r"[a-z0-9]+", text.lower())
 
 class DocuBot:
     def __init__(self, docs_folder="docs", llm_client=None):
-        """
-        docs_folder: directory containing project documentation files
-        llm_client: optional Gemini client for LLM based answers
-        """
         self.docs_folder = docs_folder
         self.llm_client = llm_client
 
-        # Load documents into memory
-        self.documents = self.load_documents()  # List of (filename, text)
-
-        # Build a retrieval index (implemented in Phase 1)
-        self.index = self.build_index(self.documents)
+        # 2. Use 'self.' to call methods defined inside this class
+        self.documents = self.load_documents()
+        self.chunks = self._build_chunks(self.documents)
 
     # -----------------------------------------------------------
     # Document Loading
     # -----------------------------------------------------------
 
     def load_documents(self):
-        """
-        Loads all .md and .txt files inside docs_folder.
-        Returns a list of tuples: (filename, text)
-        """
         docs = []
-        pattern = os.path.join(self.docs_folder, "*.*")
+        # Explicitly targets all markdown files in the 'docs' folder
+        pattern = os.path.join("docs", "*.md")
         for path in glob.glob(pattern):
-            if path.endswith(".md") or path.endswith(".txt"):
-                with open(path, "r", encoding="utf8") as f:
-                    text = f.read()
+            with open(path, "r", encoding="utf-8") as f:
+                text = f.read()
                 filename = os.path.basename(path)
                 docs.append((filename, text))
         return docs
+
+
 
     # -----------------------------------------------------------
     # Index Construction (Phase 1)
     # -----------------------------------------------------------
 
     def build_index(self, documents):
-        """
-        TODO (Phase 1):
-        Build a tiny inverted index mapping lowercase words to the documents
-        they appear in.
 
-        Example structure:
-        {
-            "token": ["AUTH.md", "API_REFERENCE.md"],
-            "database": ["DATABASE.md"]
-        }
-
-        Keep this simple: split on whitespace, lowercase tokens,
-        ignore punctuation if needed.
-        """
         index = {}
-        # TODO: implement simple indexing
+        for filename, text in documents:
+            words = text.lower().split()
+            for word in words:
+                word = word.strip('.,!?;:"\'')
+                if word:
+                    if word not in index:
+                        index[word] = []
+                    if filename not in index[word]:
+                        index[word].append(filename)
         return index
+    
+    # -----------------------------------------------------------
+    # Chunking (Phase 3)
+    # -----------------------------------------------------------
+
+    def _build_chunks(self, documents):
+        """
+        Split each document into paragraph-sized chunks (separated by blank
+        lines).
+        """
+        chunks = []
+        for filename, text in documents:
+            paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text)]
+            for paragraph in paragraphs:
+                if paragraph:
+                    chunks.append((filename, paragraph))
+        return chunks
+
 
     # -----------------------------------------------------------
     # Scoring and Retrieval (Phase 1)
     # -----------------------------------------------------------
 
-    def score_document(self, query, text):
-        """
-        TODO (Phase 1):
-        Return a simple relevance score for how well the text matches the query.
+    def score_document(self,query, text):
+        query_words = [w for w in _tokenize(query) if w not in STOPWORDS]
+        text_tokens = set(_tokenize(text))
+        return sum(1 for word in query_words if word in text_tokens)
+            
 
-        Suggested baseline:
-        - Convert query into lowercase words
-        - Count how many appear in the text
-        - Return the count as the score
-        """
-        # TODO: implement scoring
-        return 0
+    def retrieve(self, query, top_k=1):
+        MIN_CONFIDENT_SCORE = 1
+        scored = []
+        for filename, chunk_text in self.chunks:
+            score = self.score_document(query, chunk_text)
 
-    def retrieve(self, query, top_k=3):
-        """
-        TODO (Phase 1):
-        Use the index and scoring function to select top_k relevant document snippets.
-
-        Return a list of (filename, text) sorted by score descending.
-        """
-        results = []
-        # TODO: implement retrieval logic
-        return results[:top_k]
+            if score > 0:
+                scored.append((score, filename, chunk_text))
+            
+        scored.sort(key=lambda item: item[0], reverse=True)
+        
+        # Guardrail: refuse if the best score is below the threshold
+        if not scored or scored[0][0] < MIN_CONFIDENT_SCORE:
+            return []
+            
+        return [(filename, chunk_text) for score, filename, chunk_text in scored[:top_k]]
 
     # -----------------------------------------------------------
     # Answering Modes
@@ -129,7 +147,7 @@ class DocuBot:
         snippets = self.retrieve(query, top_k=top_k)
 
         if not snippets:
-            return "I do not know based on these docs."
+            return "I could not find the answers based on these docs. Please try rephrasing your question or checking a different section"
 
         return self.llm_client.answer_from_snippets(query, snippets)
 
